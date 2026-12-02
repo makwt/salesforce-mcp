@@ -72,7 +72,7 @@ See [`README.md`](README.md) "Getting Started" for end-user setup. Developers: `
 
 ## Authentication
 
-The server **never** opens a browser. It reads the existing `sf` CLI session via `sf org display --target-org willowtree --verbose --json` (with `SF_TEMP_SHOW_SECRETS=true` to defeat token redaction on sf CLI >= 2.137.x) and caches the access token in memory for the process lifetime.
+The server **never** opens a browser. It reads the existing `sf` CLI session via `sf org display --target-org willowtree --verbose --json` (with `SF_TEMP_SHOW_SECRETS=true` to defeat token redaction on sf CLI >= 2.137.x). Newer sf CLI versions (verified on 2.159.7) ignore that variable and return a `[REDACTED] Use 'sf org auth show-access-token'` message, so the server then reads the token from `sf org auth show-access-token --json` and caches the access token in memory for the process lifetime.
 
 Initial login happens once at install time, when the user runs `setup.sh` interactively at a real terminal — that's where `sf org login web` actually fires. The MCP server itself runs over stdio and would hang on any browser launch, so the auth path is intentionally read-only against the CLI's existing session.
 
