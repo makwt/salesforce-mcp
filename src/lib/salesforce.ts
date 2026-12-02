@@ -32,9 +32,37 @@ export function getTargetOrgAlias(): string {
  * which hangs in MCP stdio context. If the CLI session has expired, this throws
  * and the user re-authenticates once at the shell with `sf org login web`.
  *
- * SF_TEMP_SHOW_SECRETS=true forces `sf org display` to return the real
- * accessToken instead of [REDACTED] on sf CLI >= 2.137.x.
+ * Token redaction differs by CLI version:
+ *  - sf CLI 2.137.x to roughly 2.15x: `sf org display` redacts the token unless
+ *    SF_TEMP_SHOW_SECRETS=true is set.
+ *  - Newer sf CLI (verified on 2.159.7): `sf org display` ignores that variable
+ *    and returns "[REDACTED] Use 'sf org auth show-access-token' to view". The
+ *    token then comes from `sf org auth show-access-token`.
+ * Any value containing "REDACTED" is treated as no token. A plain equality
+ * check let the longer message through as a bearer token, so every call failed
+ * with HTTP 403 Missing_OAuth_Token.
  */
+function isUsableToken(token: string | undefined): token is string {
+  return !!token && !token.includes("REDACTED");
+}
+
+/**
+ * Newer sf CLI versions only reveal the token through this command.
+ * Returns undefined when the command is missing (older CLI) or fails.
+ */
+function readTokenFromShowAccessToken(): string | undefined {
+  try {
+    const raw = execSync(
+      `sf org auth show-access-token --target-org ${SF_ALIAS} --json`,
+      { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }
+    );
+    const json = JSON.parse(raw) as { result?: { accessToken?: string } };
+    return json.result?.accessToken;
+  } catch {
+    return undefined;
+  }
+}
+
 async function loadSession(): Promise<{ accessToken: string; instanceUrl: string }> {
   if (cachedToken && cachedInstanceUrl) {
     return { accessToken: cachedToken, instanceUrl: cachedInstanceUrl };
@@ -61,12 +89,15 @@ async function loadSession(): Promise<{ accessToken: string; instanceUrl: string
   const json = JSON.parse(raw) as {
     result?: { accessToken?: string; instanceUrl?: string };
   };
-  const token = json.result?.accessToken;
-  if (!token || token === "[REDACTED]") {
+  let token = json.result?.accessToken;
+  if (!isUsableToken(token)) {
+    token = readTokenFromShowAccessToken();
+  }
+  if (!isUsableToken(token)) {
     throw new Error(
       `Could not retrieve Salesforce access token from sf CLI for alias "${SF_ALIAS}". ` +
-        `If you see [REDACTED], your sf CLI version may not honor SF_TEMP_SHOW_SECRETS — ` +
-        `upgrade with \`npm i -g @salesforce/cli\` or downgrade and retry.`
+        `Both \`sf org display\` and \`sf org auth show-access-token\` returned no usable token. ` +
+        `Re-authenticate with \`sf org login web --alias ${SF_ALIAS}\`, then call reconnect.`
     );
   }
 
